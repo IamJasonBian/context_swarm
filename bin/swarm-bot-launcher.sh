@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
-"""launchd entry point for one stephanie bot.
+"""launchd entry point for one swarm bot.
+
 Argv: <bot-working-dir>. Loads its .env (CLAUDE_CONFIG_DIR etc) into os.environ,
-then exec's the bot binary. Robust against unquoted spaces / commas in .env values.
-KeepAlive in the plist handles crash-restart.
+then exec's the bot binary. Robust against unquoted spaces / commas in .env
+values. KeepAlive in the plist handles crash-restart.
+
+The bot binary path comes from $SWARM_BOT_BINARY (set by the plist via the
+swarm config) and falls back to ~/.local/bin/claude-telegram-bot.
 """
+from __future__ import annotations
+
 import os
 import pathlib
 import sys
+from datetime import datetime, timezone
 
 
 def main() -> None:
@@ -29,7 +36,6 @@ def main() -> None:
             key, _, value = line.partition("=")
             key = key.strip()
             value = value.strip()
-            # strip a single layer of matched surrounding quotes
             if (
                 len(value) >= 2
                 and value[0] == value[-1]
@@ -39,18 +45,20 @@ def main() -> None:
             if key:
                 os.environ[key] = value
 
-    # Log a STARTED line for the launchd audit. KeepAlive crash-restarts → new line each time.
+    swarm_name = os.environ.get("SWARM_NAME", "swarm")
+    log_path = pathlib.Path.home() / "Library" / "Logs" / f"{swarm_name}-launchd.log"
     try:
-        log_path = pathlib.Path.home() / "Library" / "Logs" / "stephanie-launchd.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        from datetime import datetime, timezone
         ts = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
         with log_path.open("a") as fh:
             fh.write(f"{ts} STARTED {workdir.name}\n")
     except Exception:
         pass
 
-    binary = "/Users/jasonzb/.local/bin/claude-telegram-bot"
+    binary = os.environ.get(
+        "SWARM_BOT_BINARY",
+        str(pathlib.Path.home() / ".local" / "bin" / "claude-telegram-bot"),
+    )
     os.execvp(binary, [binary])
 
 

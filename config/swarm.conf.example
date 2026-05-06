@@ -1,0 +1,56 @@
+# Central config for the bot swarm.
+# Copy to ~/.config/swarm/swarm.conf, then edit. All scripts source this file
+# (override the location with SWARM_CONF=/path/to/swarm.conf if needed).
+#
+# This file is shell-sourced — values may reference $HOME, $USER, etc.
+
+# ---- Identity ----------------------------------------------------------------
+
+# Display name for the swarm. Used in script log paths, plist labels, and as
+# the prefix in alert messages. Change once at install time; all scripts pick
+# it up. Example: "swarm", "ops", "fleet".
+SWARM_NAME=swarm
+
+# Hostname this Mac advertises in alerts and gist filenames. Each Mac in the
+# fleet should have a distinct value so per-host log files don't clobber.
+SWARM_HOST=$(hostname -s)
+
+# launchd label prefix. Each plist becomes ${SWARM_LABEL_PREFIX}.<name>.plist.
+# Default keeps labels unique per macOS user account.
+SWARM_LABEL_PREFIX=com.${USER}.${SWARM_NAME}
+
+# ---- Bot fleet ---------------------------------------------------------------
+
+# Glob for bot working directories. Each match must contain `.env` (with
+# TELEGRAM_BOT_TOKEN) and `data/bot.db` once the bot has run once.
+SWARM_WORKDIR_GLOB=${HOME}/claude-code-telegram*
+
+# Path to the bot binary that the launcher exec's into.
+SWARM_BOT_BINARY=${HOME}/.local/bin/claude-telegram-bot
+
+# ---- Alerting ---------------------------------------------------------------
+
+# Telegram chat ID(s) that receive uptime alerts. Single ID, or space-separated.
+# Positive = user/private chat, negative = group/channel.
+SWARM_ALERT_CHAT_ID=
+
+# Optional Healthchecks.io dead-man-switch URL. Each Mac in the fleet should
+# have its OWN UUID — sharing one URL hides single-host outages behind another
+# host's heartbeat. Leave blank to skip the heartbeat ping.
+HEALTHCHECKS_URL=
+
+# ---- Central state mirror ---------------------------------------------------
+
+# GitHub gist that mirrors uptime logs + topology. PATCHed every 10 min.
+# Owner = the gh-authenticated account that owns the gist (gh keyring lookup
+# uses this name). Create the gist once with a placeholder file, then paste
+# its ID and owner here.
+SWARM_GIST_ID=
+SWARM_GIST_OWNER=
+
+# ---- Tool paths -------------------------------------------------------------
+
+# Override only if your install puts these elsewhere. The defaults try the
+# user's PATH first and fall back to common Homebrew/Anaconda locations.
+SWARM_JQ=${SWARM_JQ:-$(command -v jq 2>/dev/null || echo /opt/homebrew/bin/jq)}
+SWARM_GH=${SWARM_GH:-$(command -v gh 2>/dev/null || echo /opt/homebrew/bin/gh)}

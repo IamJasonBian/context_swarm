@@ -3,19 +3,19 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.jasonzb.stephanie-uptime-gist</string>
+    <string>@@SWARM_LABEL_PREFIX@@-uptime-gist</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/jasonzb/bin/stephanie-uptime-gist-push.sh</string>
+        <string>@@HOME@@/bin/@@SWARM_NAME@@-uptime-gist-push.sh</string>
     </array>
     <key>StartInterval</key>
     <integer>600</integer>
     <key>RunAtLoad</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>/Users/jasonzb/Library/Logs/stephanie-uptime-gist.stdout.log</string>
+    <string>@@HOME@@/Library/Logs/@@SWARM_NAME@@-uptime-gist.stdout.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/jasonzb/Library/Logs/stephanie-uptime-gist.stderr.log</string>
+    <string>@@HOME@@/Library/Logs/@@SWARM_NAME@@-uptime-gist.stderr.log</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>

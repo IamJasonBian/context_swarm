@@ -1,24 +1,35 @@
-# Stephanie Bot Stack — Recovery Handbook
+# Swarm Bot Stack — Recovery Handbook
 
-When something breaks, this is the playbook. Find the symptom, run the diagnosis, apply the fix.
+When something breaks, this is the playbook. Find the symptom, run the
+diagnosis, apply the fix. All examples assume the swarm config is at
+`~/.config/swarm/swarm.conf` and `SWARM_NAME=swarm`. If you renamed the
+swarm, substitute the new name into commands.
+
+```bash
+. ~/.config/swarm/swarm.conf
+: "${SWARM_NAME:=swarm}"
+: "${SWARM_LABEL_PREFIX:=com.${USER}.${SWARM_NAME}}"
+```
 
 ## What "healthy" looks like
 
 ```bash
-launchctl list | grep stephanie
-# expect: 6 bot jobs + com.jasonzb.stephanie-uptime + com.jasonzb.stephanie-uptime-gist (8 lines)
+launchctl list | grep "$SWARM_LABEL_PREFIX"
+# expect: N bot jobs + ${SWARM_LABEL_PREFIX}-uptime + ${SWARM_LABEL_PREFIX}-uptime-gist
 
-for d in /Users/jasonzb/claude-code-telegram*/; do
+for d in $SWARM_WORKDIR_GLOB/; do
   pid=$(lsof -t "${d}data/bot.db" 2>/dev/null | head -1)
   printf '%s pid=%s\n' "$d" "${pid:-NONE}"
 done
 # expect: every dir has a non-empty pid
 
-tail -8 ~/Library/Logs/stephanie-uptime.log
-# expect: 6 OK lines per minute, no DOWN/STILL-DOWN/HEARTBEAT-FAIL
+tail -8 ~/Library/Logs/${SWARM_NAME}-uptime.log
+# expect: N OK lines per minute, no DOWN/STILL-DOWN/HEARTBEAT-FAIL
 ```
 
-Healthchecks dashboard should be green: https://healthchecks.io/checks/cac90552-e328-4ed2-b9a3-e6afb470bec4/details/
+If `HEALTHCHECKS_URL` is set, your dashboard at healthchecks.io should be
+green. The gist at `https://gist.github.com/$SWARM_GIST_OWNER/$SWARM_GIST_ID`
+should show recent log files for this host.
 
 ---
 
@@ -26,18 +37,21 @@ Healthchecks dashboard should be green: https://healthchecks.io/checks/cac90552-
 
 ```bash
 # from phone or any other tailnet device:
-ssh jasonzb@jasons-mbp-2.tailcd3237.ts.net
+ssh $USER@<this-mac-tailscale-host>
 ```
 
-If Tailscale SSH is down (Mac frozen, network out): power-cycle via the smart plug from your phone, then SSH back in once the Mac is up again. `pmset autorestart 1` brings the Mac up automatically when power returns.
+If Tailscale SSH is down (Mac frozen, network out): power-cycle via the smart
+plug from your phone, then SSH back in once the Mac is up again. `pmset
+autorestart 1` brings the Mac up automatically when power returns.
 
 ---
 
 ## Symptom → Fix
 
-### "🔴 @<bot> down: Telegram API unreachable"
+### "[host] 🔴 @<bot> down: Telegram API unreachable"
 
-Network blip. Almost always self-heals within 1-2 ticks → expect a "✅ recovered" within 2 minutes. If it persists >5 minutes:
+Network blip. Almost always self-heals within 1-2 ticks → expect a
+"✅ recovered" within 2 minutes. If it persists >5 minutes:
 
 ```bash
 curl -sS https://api.telegram.org/bot<TOKEN>/getMe   # use a token from any bot's .env
@@ -45,13 +59,14 @@ ping -c 3 1.1.1.1                                    # is internet up at all?
 tailscale status                                     # is tailnet up?
 ```
 
-### "🔴 @<bot> down: process not running"
+### "[host] 🔴 @<bot> down: process not running"
 
-KeepAlive should restart it within ~30s (ThrottleInterval). If "✅ recovered" doesn't follow within 1 minute:
+KeepAlive should restart it within ~30s (ThrottleInterval). If "✅ recovered"
+doesn't follow within 1 minute:
 
 ```bash
-WORKDIR=/Users/jasonzb/claude-code-telegram-<name>
-launchctl kickstart -k gui/$(id -u)/com.jasonzb.stephanie-bot.$(basename "$WORKDIR")
+WORKDIR=$HOME/claude-code-telegram-<name>
+launchctl kickstart -k gui/$(id -u)/${SWARM_LABEL_PREFIX}-bot.$(basename "$WORKDIR")
 sleep 5
 lsof -t "$WORKDIR/data/bot.db"                       # should print a PID
 tail -50 "$WORKDIR/bot.log"                          # diagnose what killed it
@@ -59,15 +74,15 @@ tail -50 "$WORKDIR/bot.log"                          # diagnose what killed it
 
 ### Healthchecks alert (red on dashboard / pings stopped)
 
-Means the Mac is off, network is dead, OR the monitor itself crashed. SSH in:
+Means this Mac is off, network is dead, OR the monitor itself crashed. SSH in:
 
 ```bash
-launchctl list | grep stephanie-uptime
+launchctl list | grep "${SWARM_LABEL_PREFIX}-uptime"
 # if missing:
-launchctl load -w ~/Library/LaunchAgents/com.jasonzb.stephanie-uptime.plist
+launchctl load -w ~/Library/LaunchAgents/${SWARM_LABEL_PREFIX}-uptime.plist
 
 # manual single tick to send a heartbeat now:
-~/bin/stephanie-uptime.sh
+~/bin/${SWARM_NAME}-uptime.sh
 ```
 
 ### Mac frozen, Tailscale SSH unresponsive
@@ -81,20 +96,20 @@ If no smart plug, hard reboot in person (power button 10s).
 ### Mac rebooted, things look weird after
 
 ```bash
-launchctl list | grep stephanie    # expect 8 jobs
+launchctl list | grep "$SWARM_LABEL_PREFIX"
 # if any missing, run the rerun-safe restart block:
-~/bin/stephanie-bots-plists-install.sh
-for plist in ~/Library/LaunchAgents/com.jasonzb.stephanie-{uptime,uptime-gist,bot.*}.plist; do
+~/bin/${SWARM_NAME}-bots-plists-install.sh
+for plist in ~/Library/LaunchAgents/${SWARM_LABEL_PREFIX}-{uptime,uptime-gist,bot.*}.plist; do
   launchctl load -w "$plist" 2>/dev/null
 done
 ```
 
-### Bot crash-looping (lots of DOWN/RECOVER cycles, or many STARTEDs in launchd.log)
+### Bot crash-looping (lots of DOWN/RECOVER cycles, or many STARTEDs in launchd log)
 
 ```bash
 NAME=<workdir-basename>
-tail -200 /Users/jasonzb/$NAME/bot.log
-launchctl print gui/$(id -u)/com.jasonzb.stephanie-bot.$NAME | head -40
+tail -200 $HOME/$NAME/bot.log
+launchctl print gui/$(id -u)/${SWARM_LABEL_PREFIX}-bot.$NAME | head -40
 ```
 
 Common causes:
@@ -105,9 +120,12 @@ Common causes:
 
 ### Claude rate-limit errors in a bot's log
 
-Multiple bots share a Claude account. Check the mapping at https://gist.github.com/stephanieisapenguin/6944ac3b7c93b7d25cba18f27f33b73b — see the "CLAUDE_CONFIG_DIR" column. Mitigations:
+Multiple bots may share a Claude account. Check the topology mapping in the
+central gist (`${SWARM_NAME}-mapping-<host>.md`), under the
+`CLAUDE_CONFIG_DIR` column. Mitigations:
 
-- Move a bot to the less-busy Claude account: edit its `.env` `CLAUDE_CONFIG_DIR=...`, restart bot, ensure that config dir has been `/login`'d.
+- Move the bot to a less-busy Claude account: edit its `.env` `CLAUDE_CONFIG_DIR=...`,
+  restart the bot, ensure that config dir has been `/login`'d.
 - Wait for rate limit reset (usually hourly).
 
 ### Lots of `Telegram API unreachable` over a short window
@@ -127,9 +145,21 @@ If you have a USB-C ethernet dongle, plug it in — wired removes most of these.
 Healthchecks.io is unreachable from the Mac (rare) OR the URL is wrong:
 
 ```bash
-cat ~/.config/stephanie-uptime.conf
-curl -fsS https://hc-ping.com/cac90552-e328-4ed2-b9a3-e6afb470bec4
+grep HEALTHCHECKS_URL ~/.config/swarm/swarm.conf
+curl -fsS "$HEALTHCHECKS_URL"
 # should print "OK"
+```
+
+### Same bot showing "process running" on two different hosts
+
+Token-affinity violation — only one host should poll a given Telegram token.
+You'll see message-loss before you see explicit errors. Decide which host
+owns the bot, then on the LOSER host:
+
+```bash
+NAME=<workdir-basename>
+launchctl bootout gui/$(id -u)/${SWARM_LABEL_PREFIX}-bot.$NAME
+mv $HOME/$NAME $HOME/_archived-$NAME    # rename so glob skips
 ```
 
 ### Adding a new bot
@@ -137,8 +167,8 @@ curl -fsS https://hc-ping.com/cac90552-e328-4ed2-b9a3-e6afb470bec4
 See [README.md](README.md) "Per-bot setup". After:
 
 ```bash
-~/bin/stephanie-bots-plists-install.sh
-launchctl load -w ~/Library/LaunchAgents/com.jasonzb.stephanie-bot.<name>.plist
+~/bin/${SWARM_NAME}-bots-plists-install.sh
+launchctl load -w ~/Library/LaunchAgents/${SWARM_LABEL_PREFIX}-bot.<name>.plist
 ```
 
 Monitor + mapping pick it up automatically on next tick / next 10-min push.
@@ -147,9 +177,9 @@ Monitor + mapping pick it up automatically on next tick / next 10-min push.
 
 ```bash
 NAME=<workdir-basename>
-launchctl bootout gui/$(id -u)/com.jasonzb.stephanie-bot.$NAME
-rm ~/Library/LaunchAgents/com.jasonzb.stephanie-bot.$NAME.plist
-mv /Users/jasonzb/$NAME /Users/jasonzb/_archived-$NAME    # rename so glob skips
+launchctl bootout gui/$(id -u)/${SWARM_LABEL_PREFIX}-bot.$NAME
+rm ~/Library/LaunchAgents/${SWARM_LABEL_PREFIX}-bot.$NAME.plist
+mv $HOME/$NAME $HOME/_archived-$NAME    # rename so glob skips
 # optional: /revoke the bot token via @BotFather
 ```
 
@@ -159,19 +189,20 @@ mv /Users/jasonzb/$NAME /Users/jasonzb/_archived-$NAME    # rename so glob skips
 NAME=<workdir-basename>
 # 1. /revoke via @BotFather, copy new token
 # 2. edit .env:
-sed -i '' "s|^TELEGRAM_BOT_TOKEN=.*|TELEGRAM_BOT_TOKEN=<new-token>|" /Users/jasonzb/$NAME/.env
+sed -i '' "s|^TELEGRAM_BOT_TOKEN=.*|TELEGRAM_BOT_TOKEN=<new-token>|" $HOME/$NAME/.env
 # 3. restart bot
-launchctl kickstart -k gui/$(id -u)/com.jasonzb.stephanie-bot.$NAME
+launchctl kickstart -k gui/$(id -u)/${SWARM_LABEL_PREFIX}-bot.$NAME
 ```
 
 ### Re-authenticating a Claude account
 
 ```bash
-CLAUDE_CONFIG_DIR=/Users/jasonzb/.claude-stephanie<N> claude
+CLAUDE_CONFIG_DIR=$HOME/.claude-<slot> claude
 # /login → finish OAuth in browser → /quit
 ```
 
-All bots sharing that `CLAUDE_CONFIG_DIR` pick up the new auth on their next Claude subprocess call. No bot restart needed.
+All bots sharing that `CLAUDE_CONFIG_DIR` pick up the new auth on their next
+Claude subprocess call. No bot restart needed.
 
 ---
 
@@ -179,35 +210,34 @@ All bots sharing that `CLAUDE_CONFIG_DIR` pick up the new auth on their next Cla
 
 ```bash
 # 1. SSH in via Tailscale
-ssh jasonzb@jasons-mbp-2.tailcd3237.ts.net
+ssh $USER@<this-mac-tailscale-host>
 
-# 2. Pause everything
-launchctl unload ~/Library/LaunchAgents/com.jasonzb.stephanie-uptime.plist 2>/dev/null
-for plist in ~/Library/LaunchAgents/com.jasonzb.stephanie-bot.*.plist; do
+# 2. Pause everything on THIS host (other hosts in the fleet keep running)
+launchctl unload ~/Library/LaunchAgents/${SWARM_LABEL_PREFIX}-uptime.plist 2>/dev/null
+for plist in ~/Library/LaunchAgents/${SWARM_LABEL_PREFIX}-bot.*.plist; do
   launchctl bootout gui/$(id -u)/$(basename "$plist" .plist) 2>/dev/null
 done
 
-# 3. Verify everything is dead
-lsof /Users/jasonzb/claude-code-telegram*/data/bot.db 2>/dev/null
-launchctl list | grep stephanie
+# 3. Verify everything is dead on this host
+lsof $HOME/claude-code-telegram*/data/bot.db 2>/dev/null
+launchctl list | grep "$SWARM_LABEL_PREFIX"
 
 # 4. Bring it all back
-~/bin/stephanie-bots-plists-install.sh
-for plist in ~/Library/LaunchAgents/com.jasonzb.stephanie-{uptime,uptime-gist,bot.*}.plist; do
+~/bin/${SWARM_NAME}-bots-plists-install.sh
+for plist in ~/Library/LaunchAgents/${SWARM_LABEL_PREFIX}-{uptime,uptime-gist,bot.*}.plist; do
   launchctl load -w "$plist"
 done
 sleep 10
 
 # 5. Verify healthy
-launchctl list | grep stephanie    # 8 lines
-~/bin/stephanie-uptime.sh           # should log 6 OK lines
+launchctl list | grep "$SWARM_LABEL_PREFIX"
+~/bin/${SWARM_NAME}-uptime.sh           # should log N OK lines
 ```
 
 ---
 
-## Reference URLs
+## Reference
 
-- Repo: https://github.com/stephanieisapenguin/stephanie_swarm
-- Gist (logs + mapping): https://gist.github.com/stephanieisapenguin/6944ac3b7c93b7d25cba18f27f33b73b
-- Healthchecks dashboard: https://healthchecks.io/checks/cac90552-e328-4ed2-b9a3-e6afb470bec4/details/
-- Audit routine (next: 2026-05-14 09:00 ET): https://claude.ai/code/routines/trig_01DNqfMXkFtWm9yNq6mBBvF3
+- Repo: this directory
+- Central gist (logs + mapping, all hosts): `https://gist.github.com/$SWARM_GIST_OWNER/$SWARM_GIST_ID`
+- Healthchecks dashboard: per-host UUID in `~/.config/swarm/swarm.conf`

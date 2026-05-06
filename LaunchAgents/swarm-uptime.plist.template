@@ -3,23 +3,23 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.jasonzb.stephanie-uptime</string>
+    <string>@@SWARM_LABEL_PREFIX@@-uptime</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/jasonzb/bin/stephanie-uptime.sh</string>
+        <string>@@HOME@@/bin/@@SWARM_NAME@@-uptime.sh</string>
     </array>
     <key>StartInterval</key>
     <integer>60</integer>
     <key>RunAtLoad</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>/Users/jasonzb/Library/Logs/stephanie-uptime.stdout.log</string>
+    <string>@@HOME@@/Library/Logs/@@SWARM_NAME@@-uptime.stdout.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/jasonzb/Library/Logs/stephanie-uptime.stderr.log</string>
+    <string>@@HOME@@/Library/Logs/@@SWARM_NAME@@-uptime.stderr.log</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
-        <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <string>@@HOME@@/.local/bin:/opt/homebrew/bin:/opt/anaconda3/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     </dict>
 </dict>
 </plist>

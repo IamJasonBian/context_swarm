@@ -1,4 +1,4 @@
-"""stephanie-network MCP server.
+"""swarm-network MCP server.
 
 Exposes the bot-network coordination scripts (roundtable, dispatch, background
 tasks, recipient management) as MCP tools so any bot's Claude session can
@@ -7,6 +7,10 @@ invoke them with typed parameters instead of via shell skills.
 Tools shell out to the existing scripts in ~/bin and shared state files.
 The server is spawned by the Claude SDK with the calling bot's workdir as CWD,
 which is what dispatch.sh and bg-task.sh need to identify "self".
+
+Names of helper scripts and recipients-file paths are derived from
+$SWARM_NAME (default "swarm") so a swarm with a different display name picks
+up the right helpers without source edits.
 """
 from __future__ import annotations
 
@@ -16,14 +20,17 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-mcp = FastMCP("stephanie-network")
+SWARM_NAME = os.environ.get("SWARM_NAME", "swarm")
 
-BIN = Path("/Users/jasonzb/bin")
-RECIPIENTS_FILE = Path.home() / ".config/stephanie-weekly-checkin/recipients.txt"
+mcp = FastMCP(f"{SWARM_NAME}-network")
+
+BIN = Path.home() / "bin"
+RECIPIENTS_FILE = Path.home() / f".config/{SWARM_NAME}-weekly-checkin/recipients.txt"
 
 
 def _run(cmd: list[str], timeout: int = 600) -> str:
-    """Run a shell command, return stdout+stderr combined. Inherits CWD from the MCP server process (= the calling bot's workdir)."""
+    """Run a shell command, return stdout+stderr combined. Inherits CWD from
+    the MCP server process (= the calling bot's workdir)."""
     try:
         result = subprocess.run(
             cmd,
@@ -46,9 +53,9 @@ def _run(cmd: list[str], timeout: int = 600) -> str:
 def roundtable(topic: str) -> str:
     """Run a multi-bot roundtable on a topic.
 
-    Walks through all six stephanie-* bots in workdir-sorted order. Each bot
-    reads the shared chat log + its own memory, contributes a 1-3 sentence
-    response, appends to the log, and posts via its own Telegram token to all
+    Walks through every bot in workdir-sorted order. Each bot reads the
+    shared chat log + its own memory, contributes a 1-3 sentence response,
+    appends to the log, and posts via its own Telegram token to all
     recipients. Sequential — later bots see earlier bots' contributions.
 
     Cost: ~$0.30-1.50. Time: ~30-60s.
@@ -58,7 +65,7 @@ def roundtable(topic: str) -> str:
     """
     if not topic.strip():
         return "topic is required"
-    return _run([str(BIN / "stephanie-roundtable.sh"), topic])
+    return _run([str(BIN / f"{SWARM_NAME}-roundtable.sh"), topic])
 
 
 @mcp.tool()
@@ -76,7 +83,7 @@ def dispatch(prompt: str) -> str:
     """
     if not prompt.strip():
         return "prompt is required"
-    return _run([str(BIN / "stephanie-dispatch.sh"), prompt])
+    return _run([str(BIN / f"{SWARM_NAME}-dispatch.sh"), prompt])
 
 
 @mcp.tool()
@@ -92,7 +99,7 @@ def background_task(prompt: str) -> str:
     """
     if not prompt.strip():
         return "prompt is required"
-    return _run([str(BIN / "stephanie-bg-task.sh"), prompt], timeout=15)
+    return _run([str(BIN / f"{SWARM_NAME}-bg-task.sh"), prompt], timeout=15)
 
 
 @mcp.tool()
@@ -125,10 +132,8 @@ def add_recipient(chat_id: str) -> str:
     if not chat_id.lstrip("-").isdigit():
         return f"invalid chat_id: {chat_id!r} (must be numeric)"
     RECIPIENTS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    existing = []
     if RECIPIENTS_FILE.exists():
-        existing = RECIPIENTS_FILE.read_text().splitlines()
-        for raw in existing:
+        for raw in RECIPIENTS_FILE.read_text().splitlines():
             if raw.strip() == chat_id:
                 return f"{chat_id} already in recipients"
     with RECIPIENTS_FILE.open("a") as f:

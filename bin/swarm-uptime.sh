@@ -1,31 +1,44 @@
 #!/bin/bash
-# Uptime monitor for the stephanie-* Telegram bots.
-# Auto-discovers any working dir matching /Users/jasonzb/claude-code-telegram*/
-# that has both .env (with TELEGRAM_BOT_TOKEN) and data/bot.db.
-# Reads tokens from each bot's .env at runtime — no per-bot config in this script.
+# Uptime monitor for the swarm Telegram bots.
+# Auto-discovers any working dir matching $SWARM_WORKDIR_GLOB (typically
+# $HOME/claude-code-telegram*/) that has both .env (with TELEGRAM_BOT_TOKEN)
+# and data/bot.db. Reads tokens from each bot's .env at runtime — no per-bot
+# config in this script.
 
 set -u
 
-ALERT_CHAT_ID="5921617034"
-LOG="$HOME/Library/Logs/stephanie-uptime.log"
-STATE_DIR="$HOME/Library/Application Support/stephanie-uptime"
-HC_CONF="$HOME/.config/stephanie-uptime.conf"     # may set HEALTHCHECKS_URL=...
-WORKDIR_GLOB="/Users/jasonzb/claude-code-telegram*"
+SWARM_CONF="${SWARM_CONF:-$HOME/.config/swarm/swarm.conf}"
+if [[ -f "$SWARM_CONF" ]]; then
+  # shellcheck disable=SC1090
+  source "$SWARM_CONF"
+else
+  echo "swarm config not found at $SWARM_CONF" >&2
+  exit 2
+fi
+
+: "${SWARM_NAME:=swarm}"
+: "${SWARM_HOST:=$(hostname -s)}"
+: "${SWARM_WORKDIR_GLOB:=$HOME/claude-code-telegram*}"
+: "${SWARM_ALERT_CHAT_ID:?set SWARM_ALERT_CHAT_ID in $SWARM_CONF}"
+: "${SWARM_JQ:=$(command -v jq)}"
+
+LOG="$HOME/Library/Logs/${SWARM_NAME}-uptime.log"
+STATE_DIR="$HOME/Library/Application Support/${SWARM_NAME}-uptime"
 
 mkdir -p "$STATE_DIR"
-[[ -f "$HC_CONF" ]] && source "$HC_CONF"   # provides HEALTHCHECKS_URL if set
 
 ts() { date "+%Y-%m-%dT%H:%M:%S%z"; }
-log() { printf '%s %s\n' "$(ts)" "$*" >> "$LOG"; }
+log() { printf '%s [%s] %s\n' "$(ts)" "$SWARM_HOST" "$*" >> "$LOG"; }
 
 # Resolve a CLAUDE_CONFIG_DIR to a short label for its Claude account.
-# For consumer email (gmail/yahoo/etc), use local-part. Otherwise use the domain stem
-# (e.g. cloud@optimchain.org -> "optimchain") so org-shared mailboxes show the org.
+# For consumer email (gmail/yahoo/etc), use local-part. Otherwise use the
+# domain stem (e.g. cloud@optimchain.org -> "optimchain") so org-shared
+# mailboxes show the org.
 account_label() {
   local ccd="$1"
   [[ -n "$ccd" && -f "$ccd/.claude.json" ]] || { echo "—"; return; }
   local email
-  email=$(/opt/anaconda3/bin/jq -r '.oauthAccount.emailAddress // .emailAddress // empty' "$ccd/.claude.json" 2>/dev/null)
+  email=$("$SWARM_JQ" -r '.oauthAccount.emailAddress // .emailAddress // empty' "$ccd/.claude.json" 2>/dev/null)
   [[ -z "$email" ]] && { echo "—"; return; }
   local local_part="${email%%@*}" domain="${email##*@}"
   case "$domain" in
@@ -38,7 +51,7 @@ account_label() {
 
 # Discover bots: each entry is "bot_id|workdir|token|username|account".
 discover_bots() {
-  for dir in $WORKDIR_GLOB; do
+  for dir in $SWARM_WORKDIR_GLOB; do
     [[ -d "$dir" ]] || continue
     local env="$dir/.env"
     local db="$dir/data/bot.db"
@@ -51,7 +64,7 @@ discover_bots() {
     local username
     username=$(/usr/bin/curl -fsS --max-time 5 \
                  "https://api.telegram.org/bot${token}/getMe" 2>/dev/null \
-                 | /opt/anaconda3/bin/jq -r '.result.username // empty' 2>/dev/null)
+                 | "$SWARM_JQ" -r '.result.username // empty' 2>/dev/null)
     [[ -z "$username" ]] && username="bot_${bot_id}"
     local account
     account=$(account_label "$claude_dir")
@@ -80,12 +93,13 @@ ALL_TOKENS=()
 send_alert() {
   local text="$1"
   for tok in "${ALL_TOKENS[@]}"; do
-    if /usr/bin/curl -fsS --max-time 10 \
-        --data-urlencode "chat_id=${ALERT_CHAT_ID}" \
+    for chat in $SWARM_ALERT_CHAT_ID; do
+      /usr/bin/curl -fsS --max-time 10 \
+        --data-urlencode "chat_id=${chat}" \
         --data-urlencode "text=${text}" \
-        "https://api.telegram.org/bot${tok}/sendMessage" >/dev/null 2>&1; then
-      return 0
-    fi
+        "https://api.telegram.org/bot${tok}/sendMessage" >/dev/null 2>&1 || true
+    done
+    return 0
   done
   return 1
 }
@@ -116,7 +130,7 @@ while IFS= read -r line; do
   [[ -n "$line" ]] && BOTS+=("$line")
 done < <(discover_bots)
 if [[ ${#BOTS[@]} -eq 0 ]]; then
-  log "ERROR no bots discovered under $WORKDIR_GLOB"
+  log "ERROR no bots discovered under $SWARM_WORKDIR_GLOB"
   exit 1
 fi
 for entry in "${BOTS[@]}"; do
@@ -124,7 +138,7 @@ for entry in "${BOTS[@]}"; do
 done
 
 any_failure=0
-STATUS_ROWS=()  # one row per bot for the heartbeat body
+STATUS_ROWS=()
 
 for entry in "${BOTS[@]}"; do
   IFS='|' read -r bot_id workdir token username account <<< "$entry"
@@ -140,7 +154,7 @@ for entry in "${BOTS[@]}"; do
     STATUS_ROWS+=("$(printf '%-22s %-7s %-22s OK' "$display" "${pid:--}" "$account")")
     if mark_up "$bot_id"; then
       log "RECOVER ${display}"
-      send_alert "✅ ${display} recovered" || log "ALERT-FAIL ${display} recovery"
+      send_alert "[${SWARM_HOST}] ✅ ${display} recovered" || log "ALERT-FAIL ${display} recovery"
     else
       log "OK ${display}"
     fi
@@ -150,7 +164,7 @@ for entry in "${BOTS[@]}"; do
     STATUS_ROWS+=("$(printf '%-22s %-7s %-22s DOWN: %s' "$display" "${pid:--}" "$account" "$reason_str")")
     if should_alert "$bot_id" "$reason_str"; then
       log "DOWN ${display}: $reason_str"
-      send_alert "🔴 ${display} down: ${reason_str}" || log "ALERT-FAIL ${display} down"
+      send_alert "[${SWARM_HOST}] 🔴 ${display} down: ${reason_str}" || log "ALERT-FAIL ${display} down"
     else
       log "STILL-DOWN ${display}: $reason_str"
     fi
@@ -160,8 +174,8 @@ done
 # Heartbeat (dead-man's switch + fleet status body). Only fires if HEALTHCHECKS_URL is set.
 if [[ -n "${HEALTHCHECKS_URL:-}" ]]; then
   body=$(
-    printf 'Stephanie bot fleet — %s\n' "$(ts)"
-    printf 'host: %s\n\n' "$(hostname -s)"
+    printf '%s bot fleet — %s\n' "$SWARM_NAME" "$(ts)"
+    printf 'host: %s\n\n' "$SWARM_HOST"
     printf '%-22s %-7s %-22s %s\n' "Bot" "PID" "Account" "Status"
     printf '%-22s %-7s %-22s %s\n' "----------------------" "-------" "----------------------" "------"
     for row in "${STATUS_ROWS[@]}"; do printf '%s\n' "$row"; done
